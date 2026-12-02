@@ -40,6 +40,29 @@ SVC_ORDER_PREFIX = ["발신", "기타 TV채널", "웹"]  # 고정 순서 앞부�
 WEEKDAYS     = ["월", "화", "수", "목", "금", "토", "일"]
 
 
+# ── 채널 그룹 ─────────────────────────────
+# 2026-12부터 CSV에 '채널그룹' 열이 추가됨.
+# 같은 전화번호(Dnis)를 함께 쓰는 채널은 인입콜·후원이 채널별로 나뉘지 않으므로
+# 그룹 단위로 합산해 효율(ROI·CPR 등)을 계산한다.
+# '채널그룹' 열이 없거나 비어 있으면 Channel 이름을 그대로 그룹으로 사용 (이전 월 호환).
+def group_of(r):
+    g = (r.get("채널그룹") or "").strip()
+    return g or (r.get("Channel") or "").strip()
+
+
+def collect_groups(rows):
+    """{그룹명: {"members": [채널, ...], "svc": bool}} — 멤버가 모두 SVC일 때만 SVC 그룹"""
+    members = defaultdict(list)
+    for r in rows:
+        ch = (r.get("Channel") or "").strip()
+        if not ch:
+            continue
+        g = group_of(r)
+        if ch not in members[g]:
+            members[g].append(ch)
+    return {g: {"members": m, "svc": all(is_svc(c) for c in m)} for g, m in members.items()}
+
+
 def to_num(s):
     if not s:
         return 0.0
@@ -152,8 +175,13 @@ def build_daily(rows):
 
 
 def build_channel(rows):
-    """채널+소재 단위로 집계. JTBC4는 전체 합산 후 소재='MIX'로 표시."""
+    """채널(그룹)+소재 단위로 집계.
+    - JTBC4는 전체 합산 후 소재='MIX'로 표시.
+    - 여러 채널이 한 전화번호를 쓰는 채널 그룹은 그룹 1행으로 합산하고,
+      소재 칸에는 '채널 소재 / 채널 소재' 형태로 멤버별 소재를 표시."""
     CHANNEL_MIX = {"JTBC4"}   # 소재 합산할 채널 목록
+    groups = collect_groups(rows)
+    group_mats = defaultdict(lambda: defaultdict(list))   # 그룹 → 멤버 → 소재 목록
     agg = defaultdict(lambda: {
         "광고비": 0, "광고횟수": 0, "인입콜": 0,
         "응대콜": 0, "정기건수": 0, "정기금액": 0,
@@ -162,12 +190,21 @@ def build_channel(rows):
         ch  = r.get("Channel", "").strip()
         mat = r.get("소재", "").strip() or "-"
         mat = mat.replace("은영이 ver2", "은영이ver2")
-        if not ch or is_svc(ch):
+        if not ch:
             continue
-        # MIX 채널은 소재 무시하고 채널 단위로 합산
-        if ch in CHANNEL_MIX:
-            mat = "MIX"
-        key = (ch, mat)
+        g = group_of(r)
+        if groups[g]["svc"]:
+            continue
+        if len(groups[g]["members"]) > 1:
+            # 그룹 채널: 콜·후원이 채널별로 나뉘지 않으므로 그룹 단위로만 합산
+            if mat != "-" and mat not in group_mats[g][ch]:
+                group_mats[g][ch].append(mat)
+            key = (g, "그룹 합산")
+        else:
+            # MIX 채널은 소재 무시하고 채널 단위로 합산
+            if ch in CHANNEL_MIX:
+                mat = "MIX"
+            key = (g, mat)
         a = agg[key]
         a["광고비"]   += to_num(r.get("광고비"))
         a["광고횟수"] += to_num(r.get("광고횟수"))
@@ -203,9 +240,15 @@ def build_channel(rows):
         응대율    = round(resp / inc  * 100, 1) if inc  else 0
         콜전환율  = round(inc  / cnt  * 100, 1) if cnt  else 0
         정기전환율 = round(reg  / resp * 100, 1) if resp else 0
+        members = groups.get(ch, {"members": [ch]})["members"]
+        if mat == "그룹 합산":
+            mat = " / ".join(
+                f"{m} {', '.join(group_mats[ch][m]) or '-'}" for m in members
+            )
         result.append({
             "ch":    ch,
             "소재":  mat,
+            "members": ", ".join(members),
             "광고비": int(ad),
             "광고횟수": int(cnt),
             "인입콜": int(inc),
@@ -226,11 +269,15 @@ def build_other(rows):
     agg = defaultdict(lambda: {
         "광고횟수": 0, "인입콜": 0, "응대콜": 0, "정기건수": 0, "정기금액": 0, "days": set(), "소재": set(),
     })
+    groups = collect_groups(rows)
     for r in rows:
         ch = r.get("Channel", "").strip()
-        if not is_svc(ch):
+        if not ch:
             continue
-        a   = agg[ch]
+        g = group_of(r)
+        if not groups[g]["svc"]:     # 유료 채널과 묶인 SVC 채널은 유료 그룹에서 집계
+            continue
+        a   = agg[g]
         inc = to_num(r.get("I/B콜수"))
         a["광고횟수"] += to_num(r.get("광고횟수"))
         a["인입콜"]   += inc
@@ -264,6 +311,7 @@ def build_other(rows):
         result.append({
             "ch":       ch,
             "소재":     소재명,
+            "members":  ", ".join(groups.get(ch, {"members": [ch]})["members"]),
             "인입콜":   int(inc),
             "응대콜":   int(resp),
             "정기건수": int(reg),

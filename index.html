@@ -930,6 +930,11 @@ let DAILY,CHANNEL,OTHER,MATERIAL,KPI;
 const COLORS=["#6366f1","#22c55e","#f59e0b","#ef4444","#06b6d4","#a855f7","#f97316","#14b8a6","#ec4899","#84cc16"];
 const TARGET_CPR=130000;const TARGET_ROI=0.85;const TARGET_CPA=283000;const TARGET_JG=113000000;
 const CH_COLOR={"EBS":"#f59e0b","JTBC4":"#3b82f6","SPOTV":"#10b981","SPOTV2":"#0f766e","라이프타임":"#ec4899","시네마천국":"#6366f1","CMCTV":"#a855f7","마운틴TV":"#f43f5e","MBN PLUS":"#f97316","채널S플러스":"#84cc16","시네마천국_해외":"#94a3b8","바둑TV":"#0ea5e9","발신":"#64748b","빌리어즈TV":"#06b6d4","엠플렉스":"#7c3aed","cineF":"#ef4444","채널나우 (SVC)":"#b45309","JTBC2 (SVC)":"#60a5fa","SPOTV G&H (SVC)":"#34d399","애니원_애니박스 (SVC)":"#fb7185","히스토리 (SVC)":"#c084fc"};
+// 채널 그룹(같은 전화번호를 쓰는 채널 묶음) 헬퍼 — members: "SPOTV, SPOTV2"
+function chMembers(c){return String(c.members||c.ch).split(", ");}
+function isGroupRow(c){return chMembers(c).length>1;}
+function chColorByName(name,idx){return CH_COLOR[name]||CH_COLOR[String(name).split(" + ")[0]]||COLORS[Math.max(idx,0)%COLORS.length]||"#94a3b8";}
+function groupBadge(c){return isGroupRow(c)?`<span title="같은 전화번호를 쓰는 채널 그룹: ${chMembers(c).join(", ")}" style="margin-left:6px;font-size:10px;font-weight:600;color:#4f46e5;background:#eef2ff;border:1px solid #c7d2fe;border-radius:999px;padding:1px 6px;white-space:nowrap">그룹</span>`:"";}
 const MAT_COLOR={"식사지원 준우_메인":"#6366f1","식사지원 준우_할머니":"#f59e0b","식사지원 준우_셰프":"#10b981","식사지원 준우_아동":"#14b8a6","신장질환 세나":"#ec4899","이유식 안부":"#0ea5e9","가족돌봄 선우":"#a855f7","네팔 긴급구호":"#E8D49A","식사지원 은영이ver2":"#f97316","영유아 정훈":"#3b82f6","난방비 동하":"#ef4444","몽골구급차지원":"#84cc16","은영이 셀럽":"#06b6d4","몽골 아누진":"#b45309","식사지원 예진":"#B91C1C","모잠비크 요나":"#1C1009","엄마의 마음":"#fb7185"};
 const matColorOf=name=>MAT_COLOR[name]||COLORS[Object.keys(MAT_COLOR).indexOf(name)%COLORS.length]||"#94a3b8";
 
@@ -1223,7 +1228,7 @@ function renderChannel(){
   // ── 채널 단위 집계 (파이차트·채널카드용) ──
   const chAggMap={};
   CHANNEL.forEach(c=>{
-    if(!chAggMap[c.ch])chAggMap[c.ch]={ch:c.ch,광고비:0,인입콜:0,응대콜:0,정기건수:0,정기금액:0};
+    if(!chAggMap[c.ch])chAggMap[c.ch]={ch:c.ch,members:chMembers(c),광고비:0,인입콜:0,응대콜:0,정기건수:0,정기금액:0};
     const a=chAggMap[c.ch];
     a.광고비+=c.광고비; a.인입콜+=c.인입콜; a.응대콜+=(c.응대콜||0);
     a.정기건수+=c.정기건수; a.정기금액+=c.정기금액;
@@ -1237,7 +1242,7 @@ function renderChannel(){
   // ── 파이차트 (맨 위) ──
   const chJmSorted=[...CH_AGG].filter(c=>c.정기금액>0).sort((a,b)=>b.정기금액-a.정기금액);
   const chAdSorted=[...CH_AGG].sort((a,b)=>b.광고비-a.광고비);
-  const chColorOf=ch=>CH_COLOR[ch]||COLORS[CH_AGG.findIndex(c=>c.ch===ch)%COLORS.length]||"#94a3b8";
+  const chColorOf=ch=>chColorByName(ch,CH_AGG.findIndex(c=>c.ch===ch));
   const piePart=`<div class="grid2" style="margin-bottom:16px">
     <div class="card">
       <div class="section-title" style="margin-bottom:8px">매체별 정기금액 비중</div>
@@ -1257,7 +1262,14 @@ function renderChannel(){
 
   // ── 주요 4개 채널 카드 (채널 집계 기준) ──
   const KEY_CH=["EBS","JTBC4","SPOTV","SPOTV2"];
-  const keyCards=KEY_CH.map(name=>{
+  // 채널 그룹(같은 전화번호)에 속한 주요 채널은 그룹 카드 1장으로 표시
+  const keyList=[];
+  KEY_CH.forEach(n=>{
+    const g=CH_AGG.find(x=>x.ch===n)||CH_AGG.find(x=>x.members.includes(n));
+    const name=g?g.ch:n;
+    if(!keyList.includes(name))keyList.push(name);
+  });
+  const keyCards=keyList.map(name=>{
     const c=CH_AGG.find(x=>x.ch===name);
     const roiC=!c?"":(c.ROI>=1?"color:#16a34a":c.ROI>=0.85?"color:#2563eb":c.ROI>=0.31&&c.ROI<=0.50?"color:#d97706":c.ROI<=0.30?"color:#dc2626":"color:#334155");
     return`<div class="card" style="text-align:center">
@@ -1275,8 +1287,9 @@ function renderChannel(){
   // 채널별 집계 ROI (비우선 채널 정렬용)
   const chRoiMap={};
   CH_AGG.forEach(c=>{chRoiMap[c.ch]=c.ROI;});
+  const prioOf=c=>{const ix=chMembers(c).map(m=>PRIORITY.indexOf(m)).filter(i=>i>=0);return ix.length?Math.min(...ix):-1;};
   const sortedCh=[...CHANNEL].sort((a,b)=>{
-    const ai=PRIORITY.indexOf(a.ch),bi=PRIORITY.indexOf(b.ch);
+    const ai=prioOf(a),bi=prioOf(b);
     if(ai>=0&&bi>=0)return ai!==bi?ai-bi:(a.소재||"").localeCompare(b.소재||"");
     if(ai>=0)return -1;
     if(bi>=0)return 1;
@@ -1289,7 +1302,7 @@ function renderChannel(){
     const roiC=roiStyle(c.ROI);
     const ctr=(c.콜전환율!=null?Math.round(c.콜전환율)+"%":"-");
     const cvr=(c.정기전환율!=null?Math.round(c.정기전환율)+"%":"-");
-    const chLabel=c.ch!==prevCh?`<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:8px;height:8px;background:${CH_COLOR[c.ch]||COLORS[ci%10]};border-radius:50%;display:inline-block;flex-shrink:0"></span><b>${c.ch}</b></span>`:`<span style="color:#94a3b8;padding-left:14px">↳</span>`;
+    const chLabel=c.ch!==prevCh?`<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:8px;height:8px;background:${chColorByName(c.ch,ci)};border-radius:50%;display:inline-block;flex-shrink:0"></span><b>${c.ch}</b>${groupBadge(c)}</span>`:`<span style="color:#94a3b8;padding-left:14px">↳</span>`;
     prevCh=c.ch;
     return`<tr style="${i%2?"":"background:#fafafa"}">
       <td>${chLabel}</td>
@@ -1313,6 +1326,7 @@ function renderChannel(){
   const chCvrTotal=chSum.rc>0?Math.round(chSum.jg/chSum.rc*100)+"%":"-";
   const cards=`<div class="card" style="margin-bottom:16px">
     <div class="section-title" style="margin-bottom:6px">유료 매체별 집계</div>
+    ${CHANNEL.some(isGroupRow)?`<div class="info-box" style="margin-bottom:8px">🔗 <b>채널 그룹</b> — 같은 전화번호를 함께 쓰는 채널은 콜·후원을 채널별로 나눌 수 없어 그룹으로 합산해 효율을 계산합니다.${mob?`<br>`:` `}소재 칸에 그룹 안 채널별 소재를 표시합니다.</div>`:""}
     <div style="overflow-x:auto"><table>
       <thead><tr><th>채널명</th><th>소재</th><th>광고비</th><th>인입콜</th><th>정기건수</th><th>정기금액</th><th>응대율</th><th>콜전환율</th><th>정기전환율</th><th>CPR</th><th>ROI</th></tr></thead>
       <tbody>${chRows}</tbody>
@@ -1325,7 +1339,7 @@ function renderChannel(){
     const ctr=r.콜전환율!=null?Math.round(r.콜전환율)+"%":"-";
     const cvr=r.정기전환율!=null?Math.round(r.정기전환율)+"%":"-";
     return`<tr style="${i%2?"":"background:#fafafa"}">
-      <td><b>${r.ch}</b></td>
+      <td><b>${r.ch}</b>${groupBadge(r)}</td>
       <td>${r.소재||"-"}</td>
       <td>${r.인입콜}</td>
       <td>${r.정기건수}</td>
